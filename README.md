@@ -402,3 +402,39 @@ git ls-remote --heads origin main        # 正常 1.3–1.8 s
 任一条不达标，说明当前节点/线路抖动：换节点后重测，或用 `-Proxy` 指定另一个端口对比。
 日常一次推送的正常耗时是 **2–4 s**；连续几次都超过 15 s 再怀疑配置。
 
+## 12. 点了「提交」后一直转圈、以为“传不上去”？
+
+2026-12-12 01:05 现场抓到的一次：VS Code 源代码管理点提交后，界面一直在“正在提交…”，
+几分钟没有反应。查进程：
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name='git.exe'" | ForEach-Object { $_.ProcessId, $_.CommandLine }
+```
+
+输出里挂着两个：
+
+```
+14256 | E:\git\Git\cmd\git.exe -c user.useConfigOnly=true commit --quiet
+12700 | git.exe -c user.useConfigOnly=true commit --quiet
+```
+
+再列 VS Code 窗口标题，会看到一个是 `COMMIT_EDITMSG - nuaa-notice - Visual Studio Code`。
+
+**原因：提交信息框是空的。** 空信息时 VS Code 不会替你编一条消息，而是打开
+`COMMIT_EDITMSG` 让你手写，git 随即阻塞在这个编辑器上；只要那个标签页不关，`commit` 就一直等，
+`push` 根本还没开始。所以现象是“网络在传”，实质是“压根没提交”。同一天 00:22 那次
+`commit --quiet` 挂了 548 秒，最后以 `Aborting commit due to empty commit message.` 结束，是同一回事。
+
+处理：
+
+1. 把标题为 `COMMIT_EDITMSG` 的标签页关掉（里面填一句话再 Ctrl+S 保存并关闭也行）；
+   也可以直接结束卡住的 git：`Stop-Process -Id <pid> -Force`（不会留 `index.lock`，已确认）。
+2. **改掉习惯**：点提交前先在信息框里写一句非空的话。想让它自动带模板就配：
+   `git config --local commit.template .gitmessage`。
+3. 判据：`git status` 里改动标记在第一列（`M  ` 暂存）说明提交确实没落地；
+   如果一直是“正在提交”而进程里有 `commit --quiet` 挂着，就是本条。
+
+顺带一句：同一时间段里 README 被编辑器旧缓冲区回写了三次（每次删掉 214–216 行，把第 8–11 章抹掉），
+三次都用 `git checkout HEAD -- README.md` 恢复。**在 VS Code 里打开 README 时别顺手 Ctrl+S**，
+或者先 `Ctrl+Shift+P → File: Revert File` 把缓冲区换成磁盘上的版本再改。
+
