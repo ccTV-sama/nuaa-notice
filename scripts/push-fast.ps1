@@ -17,7 +17,8 @@ param(
     [switch]$Http11,
     [switch]$NoCompress,
     [switch]$SkipGc,
-    [switch]$Sync
+    [switch]$Sync,
+    [switch]$NoProxy
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,12 +52,17 @@ if ($Http11) {
 } else {
     & git config --unset http.version 2>$null
 }
-if ($Proxy) {
+$cur = (& git config --get http.proxy) 2>$null
+if ($NoProxy) {
+    if ($cur) { & git config --unset http.proxy }
+    Ok '不使用代理（走系统 TUN / 直连）'
+} elseif ($Proxy) {
     & git config http.proxy $Proxy
     Ok "http.proxy = $Proxy"
+} elseif ($cur) {
+    Ok "当前代理 http.proxy = $cur（连不上会自动回退直连）"
 } else {
-    $cur = (& git config --get http.proxy) 2>$null
-    if ($cur) { Ok "沿用已有代理 http.proxy = $cur" } else { Ok '未配置代理（直连）' }
+    Ok '未配置代理（直连 / 系统 TUN 透明代理）'
 }
 Ok 'done'
 
@@ -88,9 +94,40 @@ if ($big) {
 Step "检测远端 $Remote"
 $url = (& git remote get-url $Remote).Trim()
 Ok "url = $url"
+$probeProxy = (& git config --get http.proxy) 2>$null
+if ($probeProxy -and -not $Proxy -and -not $NoProxy) {
+    try {
+        $u = [uri]$probeProxy
+        $tc = New-Object Net.Sockets.TcpClient
+        $iar = $tc.BeginConnect($u.Host, $u.Port, $null, $null)
+        if (-not $iar.AsyncWaitHandle.WaitOne(500)) { throw '端口 500ms 内无响应' }
+        $tc.EndConnect($iar)
+        $tc.Close()
+    } catch {
+        Write-Host ("    代理 {0} 不通（{1}），改用直连" -f $probeProxy, $_.Exception.Message) -ForegroundColor Yellow
+        & git config --unset http.proxy
+    }
+}
+
+$eap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 $sw = [Diagnostics.Stopwatch]::StartNew()
-& git ls-remote --heads $Remote $Branch | Out-Null
+$probe = & git ls-remote --heads $Remote $Branch 2>&1
+$probeCode = $LASTEXITCODE
 $sw.Stop()
+if ($probeCode -ne 0) {
+    $used = (& git config --get http.proxy) 2>$null
+    if ($used -and -not $Proxy -and -not $NoProxy) {
+        Write-Host ("    经代理 {0} 连不上，改用直连重试" -f $used) -ForegroundColor Yellow
+        & git config --unset http.proxy
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $probe = & git -c http.proxy= ls-remote --heads $Remote $Branch 2>&1
+        $probeCode = $LASTEXITCODE
+        $sw.Stop()
+    }
+}
+$ErrorActionPreference = $eap
+if ($probeCode -ne 0) { throw ("无法连接远端：{0}" -f ($probe -join ' ')) }
 Ok ('ls-remote 往返 {0:N0} ms' -f $sw.Elapsed.TotalMilliseconds)
 
 $upstream = "$Remote/$Branch"

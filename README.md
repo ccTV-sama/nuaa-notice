@@ -324,3 +324,81 @@ Aborting commit due to empty commit message.
 
 > 提醒：这个仓库的 README 曾在编辑器里用旧缓冲区保存，把第 8、9 章覆盖掉过一次。
 > 在 VS Code 里改 README 前先 `Ctrl+Shift+P` → `File: Revert File`，确认缓冲区是最新的再保存。
+
+## 11. 保证上传速率的稳定配置
+
+实测结论（2026-12-12 00:45）：同一台机器、同一条宽带，`git push` 走旧的 HTTP 代理
+`127.0.0.1:15556` 是 61.85 KiB / 12 s；清掉 `http.proxy` 交给系统 TUN 直连是
+**61.85 KiB / 2.99 s，写入 12.37 MiB/s**。差距全在代理节点，不在 git、VS Code 或打包。
+
+### 11.1 已经固化的配置（一次设好，长期有效）
+
+仓库级（`D:\nuaa-notice\.git\config`）：
+
+```powershell
+git config --local --unset http.proxy     # 不再写死某个代理端口
+```
+
+全局（`~/.gitconfig`）：
+
+```powershell
+git config --global http.https://github.com/.proxy ""   # 针对 github 强制直连（优先级高于 http.proxy）
+git config --global core.compression 9                  # 上传前把包压到最小
+git config --global push.default current
+git config --global http.postBuffer 524288000
+git config --global http.lowSpeedLimit 0                # 慢但不报错，别中途断
+git config --global http.lowSpeedTime 999999
+git config --global pull.rebase true                    # 和 VS Code 的 Sync 语义一致，不产生合并提交
+git config --global rebase.autoStash true
+git config --global fetch.prune true
+```
+
+第二条是关键：`http.<url>.proxy` 的优先级高于 `http.proxy`，所以哪怕哪天仓库或环境变量里
+又写回了 `127.0.0.1:15556`，访问 GitHub 时也会被这条空值覆盖成直连。要重新走代理时，
+把 `-Proxy` 传给 `push-fast.ps1`，或在命令里显式 `-c http.proxy=http://127.0.0.1:PORT`。
+
+验证（应输出空行后再跟一行 url，且能列出远端提交）：
+
+```powershell
+git config --get http.proxy
+git ls-remote --heads origin main        # 正常 1.3–1.8 s
+```
+
+### 11.2 代理失效会自动回退
+
+`scripts/push-fast.ps1` 现在先做 500 ms 的 TCP 预检：配了代理但端口不通时打印
+
+```
+代理 http://127.0.0.1:1 不通（端口 500ms 内无响应），改用直连
+```
+
+并自动 `git config --unset http.proxy`，不会像以前那样卡十几秒再报
+`Could not connect to server`。新增开关：
+
+```powershell
+.\scripts\push-fast.ps1 -NoProxy            # 强制直连（TUN）
+.\scripts\push-fast.ps1 -Proxy http://127.0.0.1:7890   # 指定代理试一次
+.\scripts\push-fast.ps1 -Sync               # fetch + pull --rebase + push，逐段计时
+```
+
+注意：Clash 的 fake-ip 模式会把 `github.com` 解析成 `127.0.0.1`，此时**再往 7890 转发会命中回环保护**
+（`git -c http.proxy=http://127.0.0.1:7890 ls-remote` 0.1 s 直接失败）。TUN 模式下正确做法就是
+「什么都不设」，让流量被透明代理接管。
+
+### 11.3 每次推送前 30 秒体检
+
+```powershell
+.\scripts\net-bench.ps1
+```
+
+判读口径（三条都满足才算链路健康）：
+
+| 指标 | 合格线 | 现在 |
+|---|---|---|
+| TLS 握手 | < 1.5 s | 0.5–1.8 s |
+| 上行吞吐 | > 300 KB/s | 12 MiB/s（直连） |
+| 空包 push 往返 | < 2.5 s | 1.8 s |
+
+任一条不达标，说明当前节点/线路抖动：换节点后重测，或用 `-Proxy` 指定另一个端口对比。
+日常一次推送的正常耗时是 **2–4 s**；连续几次都超过 15 s 再怀疑配置。
+
