@@ -1,0 +1,15 @@
+{
+  "name": "nuaa-aao-notice",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "南航教务处通知公告聚合 · 手机端（PWA）+ 规则摘要/分类引擎",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "crawl": "node tools/crawl.mjs",
+    "crawl:deep": "node tools/crawl.mjs --pages 8 --enrich 200 --concurrency 6",
+    "icons": "node tools/gen-icons.mjs"
+  },
+  "engines": { "node": ">=18" }
+}

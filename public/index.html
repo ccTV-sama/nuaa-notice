@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1" />
+<meta name="theme-color" content="#0b1220" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<title>南航教务通知</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/icon.svg" />
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<header class="appbar">
+  <div class="appbar-row">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="url(#g)"/><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f6bff"/><stop offset="1" stop-color="#12c2a3"/></linearGradient></defs><path d="M12 30l12-14 12 14" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 36h24" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".65"/></svg>
+      <div>
+        <h1>教务通知</h1>
+        <p class="sub" id="subline">南京航空航天大学 · 教务处</p>
+      </div>
+    </div>
+    <button class="icon-btn" id="btn-refresh" aria-label="刷新">
+      <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+
+  <div class="tabs" id="col-tabs" role="tablist"></div>
+
+  <div class="filters">
+    <label class="search">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input id="q" type="search" inputmode="search" placeholder="搜索通知标题 / 内容 / 标签" autocomplete="off" />
+      <button id="q-clear" class="q-clear" hidden aria-label="清空">×</button>
+    </label>
+    <button class="icon-btn small" id="btn-sort" aria-label="排序">⇅</button>
+  </div>
+
+  <div class="chips" id="cat-chips"></div>
+</header>
+
+<main>
+  <!-- 列表 -->
+  <section id="view-list" class="view active">
+    <div id="list-meta" class="list-meta"></div>
+    <div id="list" class="list"></div>
+    <div id="empty" class="empty" hidden>
+      <div class="empty-ico">🗂️</div>
+      <p>没有符合条件的通知</p>
+      <button class="btn ghost" id="btn-reset">清除筛选</button>
+    </div>
+  </section>
+
+  <!-- 汇总 -->
+  <section id="view-digest" class="view">
+    <div id="digest" class="digest"></div>
+  </section>
+
+  <!-- 我的 -->
+  <section id="view-me" class="view">
+    <div class="card panel">
+      <div class="panel-title">我的收藏 <span id="fav-count" class="pill">0</span></div>
+      <div id="fav-list" class="mini-list"></div>
+    </div>
+    <div class="card panel">
+      <div class="panel-title">数据与设置</div>
+      <div class="row"><span>自动排序</span><b id="sort-label">按时间</b></div>
+      <div class="row"><span>数据更新时间</span><b id="updated">—</b></div>
+      <div class="row"><span>已缓存通知</span><b id="total">—</b></div>
+      <div class="row"><span>已读标记</span><b id="read-count">0</b></div>
+      <div class="actions">
+        <button class="btn" id="btn-deep">深度刷新</button>
+        <button class="btn ghost" id="btn-clear-read">清空已读</button>
+      </div>
+    </div>
+    <div class="card panel about">
+      <div class="panel-title">关于</div>
+      <p>本应用直接读取教务处「通知公告」四个栏目（教学服务 / 学生培养 / 教学建设 / 教学资源），在本地做要点抽取、分类与截止时间提醒。所有内容版权归南京航空航天大学教务处，原文链接可一键跳转。</p>
+      <p class="muted">添加到主屏幕即可像 App 一样使用：Safari → 分享 → 添加到主屏幕；Chrome → 菜单 → 安装应用。</p>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar">
+  <button class="tab active" data-view="list">
+    <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>通知</span>
+  </button>
+  <button class="tab" data-view="digest">
+    <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>汇总</span>
+  </button>
+  <button class="tab" data-view="me">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>我的</span>
+  </button>
+</nav>
+
+<div class="sheet-mask" id="sheet-mask" hidden></div>
+<article class="sheet" id="sheet" hidden aria-modal="true" role="dialog">
+  <div class="sheet-grab"></div>
+  <div class="sheet-body" id="sheet-body"></div>
+</article>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="/app.js" type="module"></script>
+</body>
+</html>

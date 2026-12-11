@@ -1,0 +1,6 @@
+node_modules/
+shots/
+*.log
+.DS_Store
+# 抓取数据体积较大，但建议保留以便离线浏览
+# data/notices.json
