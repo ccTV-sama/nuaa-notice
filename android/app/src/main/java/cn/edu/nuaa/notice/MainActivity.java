@@ -6,6 +6,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Typeface;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
 import android.net.Uri;
@@ -21,6 +22,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -63,11 +65,21 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        buildUi();
-        loadCache();
-        boolean stale = updatedAt <= 0 || System.currentTimeMillis() - updatedAt > STALE_MS;
-        if (notices.isEmpty() || stale) refresh();
-        else status("上次抓取：" + timeText(updatedAt) + " · 可下拉刷新");
+        try {
+            Crash.install(getApplicationContext());
+        } catch (Throwable ignored) {
+        }
+        try {
+            buildUi();
+            loadCache();
+            boolean stale = updatedAt <= 0 || System.currentTimeMillis() - updatedAt > STALE_MS;
+            if (notices.isEmpty() || stale) refresh();
+            else status("上次抓取：" + timeText(updatedAt) + " · 可下拉刷新");
+            showLastCrashBanner();
+        } catch (Throwable t) {
+            Crash.write(getApplicationContext(), Thread.currentThread(), t);
+            showFatal(t);
+        }
     }
 
     // ------------------------------------------------------------------ 界面
@@ -131,7 +143,8 @@ public class MainActivity extends Activity {
         LinearLayout statusRow = Ui.row(this);
         int sp = Ui.dp(this, 14);
         statusRow.setPadding(sp, Ui.dp(this, 6), sp, Ui.dp(this, 6));
-        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        bar = new ProgressBar(this);
+        bar.setIndeterminate(true);
         bar.setVisibility(View.GONE);
         statusRow.addView(bar, new LinearLayout.LayoutParams(Ui.dp(this, 18), Ui.dp(this, 18)));
         statusText = Ui.text(this, "", 11.5f, Ui.SUB, false);
@@ -262,25 +275,44 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final Crawl.Result result = Crawl.crawl(opt, new Crawl.Progress() {
-                    @Override
-                    public void onStep(final String message, int done, int total) {
-                        ui.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                status(message);
-                            }
-                        });
-                    }
-                });
+                Crawl.Result result = null;
+                String error = null;
+                try {
+                    result = Crawl.crawl(opt, new Crawl.Progress() {
+                        @Override
+                        public void onStep(final String message, int done, int total) {
+                            ui.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    status(message);
+                                }
+                            });
+                        }
+                    });
+                } catch (Throwable t) {
+                    Crash.write(getApplicationContext(), Thread.currentThread(), t);
+                    error = "抓取出错：" + t.getClass().getSimpleName()
+                            + (TextUtils.isEmpty(t.getMessage()) ? "" : "：" + t.getMessage());
+                }
+                final Crawl.Result r = result;
+                final String err = error;
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        applyResult(result);
+                        if (r != null) applyResult(r);
+                        else applyError(err);
                     }
                 });
             }
         }, "nuaa-crawl").start();
+    }
+
+    private void applyError(String message) {
+        loading = false;
+        bar.setVisibility(View.GONE);
+        refreshText.setText("刷新");
+        status(TextUtils.isEmpty(message) ? "抓取出错，晚点再试" : message);
+        toast("抓取出错，先看缓存内容");
     }
 
     private void applyResult(Crawl.Result result) {
@@ -289,16 +321,21 @@ public class MainActivity extends Activity {
         refreshText.setText("刷新");
 
         if (!result.notices.isEmpty()) {
-            notices.clear();
-            notices.addAll(result.notices);
-            updatedAt = result.finishedAt;
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong(KEY_UPDATED, updatedAt).apply();
-            Store.memory = notices;
-            Store.save(this, notices, updatedAt);
-            render();
-            status("更新完成 · " + notices.size() + " 条 · 正文 " + result.detailOk + " 篇");
-            if (result.detailFailed > 0) {
-                toast("有 " + result.detailFailed + " 篇正文没取到，已按列表摘要展示");
+            try {
+                notices.clear();
+                notices.addAll(result.notices);
+                updatedAt = result.finishedAt;
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putLong(KEY_UPDATED, updatedAt).apply();
+                Store.memory = notices;
+                Store.save(this, notices, updatedAt);
+                render();
+                status("更新完成 · " + notices.size() + " 条 · 正文 " + result.detailOk + " 篇");
+                if (result.detailFailed > 0) {
+                    toast("有 " + result.detailFailed + " 篇正文没取到，已按列表摘要展示");
+                }
+            } catch (Throwable t) {
+                Crash.write(getApplicationContext(), Thread.currentThread(), t);
+                status("渲染出错：" + t.getClass().getSimpleName());
             }
         } else {
             status(TextUtils.isEmpty(result.error) ? "没有取到通知，晚点再试" : result.error);
@@ -320,7 +357,8 @@ public class MainActivity extends Activity {
                 String db = b.date == null ? "" : b.date;
                 int c = db.compareTo(da);
                 if (c != 0) return c;
-                return Integer.compare(b.importance, a.importance);
+                if (b.importance == a.importance) return 0;
+                return b.importance > a.importance ? 1 : -1;
             }
         });
         rebuildChips();
@@ -375,6 +413,113 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ------------------------------------------------------------------ 崩溃提示
+
+    /** 上次运行崩过的话，在标题栏下面挂一条可点提示，点一下复制堆栈。 */
+    private void showLastCrashBanner() {
+        final String last = Crash.last(getApplicationContext());
+        if (TextUtils.isEmpty(last)) return;
+        if (root == null || root.getChildCount() == 0) return;
+
+        final LinearLayout row = Ui.row(this);
+        row.setBackgroundColor(0xFFFFF3E6);
+        int p = Ui.dp(this, 12);
+        row.setPadding(p, Ui.dp(this, 8), p, Ui.dp(this, 8));
+        TextView tv = Ui.text(this, "⚠️ 上次启动崩溃过，点这里复制错误信息", 12, 0xFFB45309, false);
+        row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                copy("崩溃信息", last);
+            }
+        });
+        row.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                Crash.clear(getApplicationContext());
+                root.removeView(row);
+                toast("已清掉崩溃记录");
+                return true;
+            }
+        });
+        try {
+            root.addView(row, 1);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 启动失败时，把异常直接画到屏幕上（能选中/复制），而不是闪退。 */
+    private void showFatal(Throwable t) {
+        try {
+            final String text = Crash.format(Thread.currentThread(), t);
+
+            LinearLayout col = Ui.column(this);
+            col.setBackgroundColor(0xFFFFFFFF);
+            int p = Ui.dp(this, 14);
+            col.setPadding(p, p, p, p);
+
+            TextView title = Ui.text(this, "启动失败（v2.2）", 17, 0xFFB42318, true);
+            col.addView(title);
+
+            TextView hint = Ui.text(this,
+                    "请把下面的错误信息复制发给我，就能定位。点“复制错误”后粘贴即可。", 12, Ui.SUB, false);
+            LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hintLp.topMargin = Ui.dp(this, 6);
+            col.addView(hint, hintLp);
+
+            TextView copyBtn = Ui.text(this, "复制错误", 13, 0xFFFFFFFF, true);
+            copyBtn.setGravity(Gravity.CENTER);
+            copyBtn.setBackground(Ui.round(this, Ui.PRIMARY, 8));
+            copyBtn.setPadding(Ui.dp(this, 14), Ui.dp(this, 9), Ui.dp(this, 14), Ui.dp(this, 9));
+            copyBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    copy("崩溃信息", text);
+                }
+            });
+            LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            btnLp.topMargin = Ui.dp(this, 10);
+            col.addView(copyBtn, btnLp);
+
+            TextView body = new TextView(this);
+            body.setText(text);
+            body.setTextSize(10.5f);
+            body.setTextColor(0xFF1B2333);
+            body.setTypeface(Typeface.MONOSPACE);
+            body.setTextIsSelectable(true);
+            LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bodyLp.topMargin = Ui.dp(this, 10);
+            col.addView(body, bodyLp);
+
+            ScrollView sv = new ScrollView(this);
+            sv.setBackgroundColor(0xFFFFFFFF);
+            sv.addView(col, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            setContentView(sv);
+        } catch (Throwable t2) {
+            try {
+                TextView tv = new TextView(this);
+                tv.setText("启动失败：\n" + t + "\n\n" + t2);
+                tv.setTextIsSelectable(true);
+                setContentView(tv);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void copy(String label, String text) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText(label, text == null ? "" : text));
+            toast("已复制到剪贴板");
+        } catch (Throwable e) {
+            toast("复制失败：" + e);
+        }
+    }
+
     // ------------------------------------------------------------------ 列表
 
     private class NoticeAdapter extends BaseAdapter {
@@ -396,7 +541,26 @@ public class MainActivity extends Activity {
 
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
-            if (position < 0 || position >= shown.size()) return Ui.column(MainActivity.this);
+            try {
+                return buildRow(position);
+            } catch (Throwable t) {
+                Crash.write(getApplicationContext(), Thread.currentThread(), t);
+                LinearLayout box = Ui.column(MainActivity.this);
+                TextView tv = Ui.text(MainActivity.this, "这条通知渲染失败：" + t, 12, Ui.URGENT, false);
+                tv.setPadding(Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 8),
+                        Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 8));
+                box.addView(tv);
+                return box;
+            }
+        }
+
+        private View buildRow(int position) {
+            if (position < 0 || position >= shown.size()) {
+                LinearLayout empty = Ui.column(MainActivity.this);
+                empty.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 1));
+                return empty;
+            }
             Notice n = shown.get(position);
 
             LinearLayout wrap = Ui.column(MainActivity.this);

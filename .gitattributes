@@ -1,0 +1,26 @@
+# 文本统一按 LF 入库，Windows 本地仍可用 CRLF 工作区
+* text=auto eol=lf
+
+# 明确二进制，避免 git 误判成文本后每次 diff/压缩都变慢，也防止换行转换损坏 APK/PNG
+*.apk      binary
+*.jar      binary
+*.png      binary
+*.jpg      binary
+*.jpeg     binary
+*.webp     binary
+*.woff2    binary
+*.keystore binary
+*.idsig    binary
+
+# 抓取样本与离线数据：内容大、行数少，按二进制比较更省时间
+samples/*.html  -text
+data/*.json     -text
+
+# GitHub 语言统计：镜像目录是同一份 Java 源码的副本，不算项目主语言
+tools/android-build/src/**   linguist-vendored
+tools/android-build/res/**   linguist-vendored
+samples/**                   linguist-documentation
+
+# 打包归档时不必带上构建脚本的镜像与样本
+samples/**            export-ignore
+tools/android-build/** export-ignore

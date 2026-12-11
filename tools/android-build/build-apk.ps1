@@ -35,8 +35,8 @@ Write-Host '[2/6] aapt2 link 生成资源表 + R.java'
   --java "$out\gen" `
   --min-sdk-version 24 `
   --target-sdk-version 34 `
-  --version-code 2 `
-  --version-name 2.0 `
+  --version-code 4 `
+  --version-name 2.2 `
   --auto-add-overlay
 if ($LASTEXITCODE) { throw 'aapt2 link 失败' }
 
@@ -52,15 +52,14 @@ $classes = Get-ChildItem "$out\obj" -Recurse -Filter *.class | ForEach-Object { 
 & cmd /c "`"$bt\d8.bat`" --lib `"$platformJar`" --min-api 24 --output `"$out\dex`" $($classes -join ' ')"
 if ($LASTEXITCODE) { throw 'd8 失败' }
 
-Write-Host '[5/6] 合并 dex 进 APK + zipalign'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zip = [System.IO.Compression.ZipFile]::Open((Join-Path $out 'base.apk'), 'Update')
-$entry = $zip.GetEntry('classes.dex')
-if ($entry) { $entry.Delete() }
-[System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-  $zip, (Join-Path $out 'dex\classes.dex'), 'classes.dex', 'Optimal') | Out-Null
-$zip.Dispose()
-& "$bt\zipalign.exe" -f -p 4 "$out\base.apk" "$out\aligned.apk"
+Write-Host '[5/6] 组装 APK（全部 STORED，manifest/arsc 不压缩） + zipalign'
+$packSrc = Join-Path $here 'tools\PackApk.java'
+& javac -encoding UTF-8 --release 11 -nowarn -d "$out\tool" $packSrc
+if ($LASTEXITCODE) { throw 'javac(PackApk) 失败' }
+$plainApk = Join-Path $out 'plain.apk'
+& java -cp "$out\tool" PackApk "$out\base.apk" "$out\dex\classes.dex" $plainApk
+if ($LASTEXITCODE) { throw 'PackApk 失败' }
+& "$bt\zipalign.exe" -f -p 4 $plainApk "$out\aligned.apk"
 if ($LASTEXITCODE) { throw 'zipalign 失败' }
 
 Write-Host '[6/6] 签名'
@@ -71,7 +70,8 @@ if (-not (Test-Path $ks)) {
     -dname "CN=NUAA Notice, OU=Debug, O=Local, L=Nanjing, ST=Jiangsu, C=CN" | Out-Null
 }
 & "$bt\apksigner.bat" sign --ks $ks --ks-pass pass:android --key-pass pass:android `
-  --ks-key-alias androiddebugkey --v1-signing-enabled true --v2-signing-enabled true `
+  --ks-key-alias androiddebugkey --v1-signing-enabled false `
+  --v2-signing-enabled true --v3-signing-enabled true --min-sdk-version 24 `
   --out "$out\nuaa-notice.apk" "$out\aligned.apk"
 if ($LASTEXITCODE) { throw 'apksigner 失败' }
 

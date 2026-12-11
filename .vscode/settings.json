@@ -1,0 +1,25 @@
+{
+  "git.autofetch": false,
+  "git.pruneOnFetch": false,
+  "git.detectSubmodules": false,
+  "git.ignoreSubmodules": true,
+  "git.commandsToLog": ["push", "fetch", "pull", "ls-remote"],
+  "files.watcherExclude": {
+    "**/tools/android-build/sdk/**": true,
+    "**/tools/android-build/jdk17/**": true,
+    "**/tools/android-build/dl/**": true,
+    "**/tools/android-build/out/**": true,
+    "**/android/**/build/**": true,
+    "**/.git/objects/**": true
+  },
+  "search.exclude": {
+    "**/tools/android-build/sdk": true,
+    "**/tools/android-build/jdk17": true,
+    "**/tools/android-build/dl": true,
+    "**/tools/android-build/out": true,
+    "**/android/**/build": true
+  },
+  "files.associations": {
+    "*.java": "java"
+  }
+}

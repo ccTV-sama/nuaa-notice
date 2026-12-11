@@ -28,22 +28,38 @@ public final class Html {
 
     public static String decodeEntities(String s) {
         if (s == null || s.isEmpty()) return "";
-        s = HEX_ENT.matcher(s).replaceAll(m -> {
-            try {
-                return new String(Character.toChars(Integer.parseInt(m.group(1), 16)));
-            } catch (Exception e) {
-                return m.group();
-            }
-        });
-        s = DEC_ENT.matcher(s).replaceAll(m -> {
-            try {
-                return new String(Character.toChars(Integer.parseInt(m.group(1))));
-            } catch (Exception e) {
-                return m.group();
-            }
-        });
-        Matcher m = NAMED_ENT.matcher(s);
+        // 注意：不能用 Matcher.replaceAll(Function) —— 那是 Java 9 才有的方法，
+        // Android 的 java.util.regex.Matcher 没有它（真机上直接 NoSuchMethodError）。
+        Matcher hex = HEX_ENT.matcher(s);
         StringBuffer sb = new StringBuffer();
+        while (hex.find()) {
+            String rep;
+            try {
+                rep = new String(Character.toChars(Integer.parseInt(hex.group(1), 16)));
+            } catch (Exception e) {
+                rep = hex.group();
+            }
+            hex.appendReplacement(sb, Matcher.quoteReplacement(rep));
+        }
+        hex.appendTail(sb);
+        s = sb.toString();
+
+        Matcher dec = DEC_ENT.matcher(s);
+        sb = new StringBuffer();
+        while (dec.find()) {
+            String rep;
+            try {
+                rep = new String(Character.toChars(Integer.parseInt(dec.group(1))));
+            } catch (Exception e) {
+                rep = dec.group();
+            }
+            dec.appendReplacement(sb, Matcher.quoteReplacement(rep));
+        }
+        dec.appendTail(sb);
+        s = sb.toString();
+
+        Matcher m = NAMED_ENT.matcher(s);
+        sb = new StringBuffer();
         while (m.find()) {
             String v = ENTITIES.get(m.group(1));
             m.appendReplacement(sb, Matcher.quoteReplacement(v != null ? v : m.group()));

@@ -1,6 +1,35 @@
+# 构建产物、SDK、本地缓存一律不入库
 node_modules/
 shots/
 *.log
 .DS_Store
-# 抓取数据体积较大，但建议保留以便离线浏览
-# data/notices.json
+Thumbs.db
+
+# Android 构建产物 / 本地工具链（体积动辄上百 MB，绝不能进 git）
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+*.hprof
+captures/
+.cxx/
+
+# 自举下载的 SDK / JDK / 构建中间件
+tools/android-build/sdk/
+tools/android-build/jdk17/
+tools/android-build/out/
+tools/android-build/.cache/
+*.idsig
+*.apk.idsig
+
+# 生成物（APK 只保留仓库根目录那一份，便于直接下载）
+tools/android-build/**/out/*.apk
+
+# 编辑器 / 系统
+.vscode/*
+!.vscode/settings.json
+.idea/
+*.swp
+*.tmp

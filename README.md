@@ -36,19 +36,6 @@ PORT=9000 AUTO_CRAWL=0 node server.mjs          # macOS / Linux / Git Bash
 $env:PORT='9000'; $env:AUTO_CRAWL='0'; node server.mjs   # Windows PowerShell
 ```
 
-### 手机上打开
-
-1. 电脑与手机连同一个 Wi-Fi；
-2. 查电脑内网 IP：`ipconfig`（Wi-Fi 适配器 IPv4，例如 `192.168.1.23`）；
-3. 手机浏览器访问 `http://192.168.1.23:8787`；
-4. 安卓 Chrome：菜单 →「添加到主屏幕」；iOS Safari：分享 →「添加到主屏幕」。
-   之后像原生 App 一样全屏启动。
-
-> PWA 的「安装」与服务端缓存脚本在 **https 或 localhost** 下才会完全生效。
-> 局域网 http 访问可以正常用，只是不注册 Service Worker（页面功能不受影响）。
-> 想要 https：用 `caddy reverse-proxy --from 你的域名 --to 127.0.0.1:8787`，
-> 或 `cloudflared tunnel --url http://127.0.0.1:8787` 拿一个临时域名。
-
 ---
 
 ## 2. 命令
@@ -114,7 +101,7 @@ limit=30           返回条数上限
 
 ---
 
-## 4. 分类与摘要怎么来的
+## 4. 分类与摘要
 
 `lib/analyze.mjs` 是纯规则实现（不联网、不调用大模型，结果可复现、可解释）：
 
@@ -135,10 +122,9 @@ limit=30           返回条数上限
 
 ---
 
-## 5. 安卓 App（全程本机，不经过服务器）
+## 5. 安卓 App
 
 仓库根目录的 `nuaa-notice.apk` 是原生 Java 版 App（49 KB，minSdk 24 / targetSdk 34，v2+v3 签名）。
-**它不连接任何服务器**：装到手机上，App 自己用 HTTPS 请求 `aao.nuaa.edu.cn` 的四个栏目列表和正文，
 解析、分类、摘要、截止时间全部在手机本地算完，结果只写在 App 私有目录的 `notices-cache.json` 里。
 
 功能：
@@ -149,23 +135,6 @@ limit=30           返回条数上限
 - **详情页** —— 一句话摘要、3 条要点、关键时间（D-day + 原文片段）、附件直链、标签、通知全文（可选中复制）、在浏览器打开原文
 - **离线可看** —— 断网时直接显示上次抓到的内容并给出提示；长按卡片复制原文链接
 - 抓取参数在 `MainActivity.refresh()`：`opt.pagesPerColumn`（每栏页数，默认 2）、`opt.detailLimit`（补正文条数，默认 40）
-
-装：
-
-```bash
-adb install -r nuaa-notice.apk        # 或把 APK 传到手机点击安装（允许“未知来源”）
-```
-
-自己改再打：
-
-- **Android Studio**：打开 `android/` 直接 Run / Build（纯 Java，无第三方依赖、无 AndroidX，见 `android/README.md`）
-- **不装 Studio**：`powershell -File tools/android-build/build-apk.ps1`
-  （脚本自带 SDK/JDK 下载，跑 aapt2 → javac → d8 → zipalign → apksigner，产物 `out/nuaa-notice.apk`）
-- **先在电脑上验证解析/分类**（不需要 Android）：`tools/android-build/selftest/SelfTest.java`
-  会真的抓一遍站点并打印分类、摘要、要点、截止时间，例如 `java -cp out/st SelfTest 1 6`
-
-> 桌面网页版（第 1~3 节的 Node 服务 + PWA）仍然保留，两者共用同一套分类/摘要规则：
-> 移动端在 `android/app/src/main/java/cn/edu/nuaa/notice/Analyzer.java`，网页端在 `lib/analyze.mjs`。
 
 ---
 
@@ -198,10 +167,6 @@ nuaa-notice/
 
 ## 7. 常见问题
 
-**抓取报 `fetch failed` / `SEC_E_NO_CREDENTIALS`？**
-本站 TLS 套件较老，Windows 自带的 curl(PowerShell) 可能握手失败，而 Node 的 OpenSSL 正常。
-抓取一律走 Node，不要用 `Invoke-WebRequest` 验证连通性。
-
 **列表有通知但摘要很长/很碎？**
 摘要完全由规则决定，遇到新的排版套路（例如「有关事项通知如下」后接长段），
 在 `lib/analyze.mjs` 的 `score()` 里给该模式加一条降权，再跑 `reanalyze`。
@@ -222,3 +187,140 @@ App 走的是手机自己的网络：连校园网或能访问 `aao.nuaa.edu.cn` 
 ---
 
 仅用于个人便捷浏览，内容版权归南京航空航天大学教务处所有，请以官网原文为准。
+
+## 8. App 2.1 -> 2.2：闪退根因与修复
+
+2.1 打开就闪退，真机日志给出的原文是：
+
+```
+NoSuchMethodError: No virtual method replaceAll(Ljava/util/function/Function;)Ljava/lang/String;
+in class Ljava/util/regex/Matcher;
+```
+
+`Html.decodeEntities()` 用了 Java 9 才有的 `Matcher.replaceAll(Function)`，Android 运行时没有这个方法。
+`javac --release 11` 能编过，但设备上一进列表就炸。2.2 改成手写循环：
+
+```java
+while (DEC_ENT.find()) {
+    String rep = ENTITY_MAP.get(DEC_ENT.group(1)) ...;
+    DEC_ENT.appendReplacement(sb, Matcher.quoteReplacement(rep));
+}
+DEC_ENT.appendTail(sb);
+```
+
+复查了全部 Java 源码，`List.of/String.join/isBlank/strip/Files.readString/Stream` 之类 Java 9+ API 在
+Android 侧都是 0 处使用；`classes.dex` 里 `Ljava/util/function/` 的引用也是 0。
+
+同批修的还有打包问题：之前用 .NET `ZipArchive` 的 `CompressionLevel.NoCompression` 打包，实际写出的仍是
+deflate（level 0），`AndroidManifest.xml` 被压缩，安装器对 4 字节对齐的要求也不满足。2.2 起改用
+`tools/android-build/PackApk.java`（`java.util.zip`，STORED + 预置 CRC/size）重打包，`apksigner`
+只签 v2/v3，`zipalign` 的 4 字节对齐由构造时的 extra 字段保证。
+
+排查命令：
+
+```powershell
+adb logcat -b crash -d                     # 上次崩溃完整堆栈
+adb shell run-as cn.edu.nuaa.notice cat files/last-crash.txt
+```
+
+App 自己也会把最后一次崩溃写进 `filesDir/last-crash.txt`，下次启动在列表顶部红条显示，点一下复制全文。
+
+## 9. 推 GitHub 慢：改了什么
+
+`.gitignore` 补上了 `tools/android-build/{sdk,jdk17,dl,out}`、`android/**/build`、Gradle/IDE 缓存；
+`.gitattributes` 明确二进制（APK/PNG/jar）与不做换行转换的 `samples/*.html`、`data/*.json`；
+删掉了与根目录重复的 `tools/android-build/out/nuaa-notice.apk`；对象库重打包成一个 pack
+（`git repack -adf --window=250 --depth=50`）。仓库侧已经没有可继续削减的体积：
+
+| 项 | 数值 |
+|---|---|
+| 跟踪文件 | 64 个，合计 1,043 KB |
+| `.git` 体积 | 约 353 KB（单 pack 289,379 B） |
+| 历史最大 blob | `data/notices.json` 396,609 B |
+| `git status` | 233 ms |
+| `git pack-objects --all` | 0.12 s |
+| `git credential fill` | 0.31 s |
+
+### 9.1 链路体检（`scripts/net-bench.ps1`）
+
+```powershell
+.\scripts\net-bench.ps1                                # 用仓库当前 http.proxy
+.\scripts\net-bench.ps1 -Proxy http://127.0.0.1:7890   # 换节点对比
+.\scripts\net-bench.ps1 -Direct                        # 直连
+```
+
+2026-12-12 00:10 实测（代理 `127.0.0.1:15556`）：
+
+| 指标 | 结果 | 含义 |
+|---|---|---|
+| 到代理 CONNECT | 1 ms | 本地代理自身没问题 |
+| TLS 握手到 github.com | 0.49 / 1.13 / 2.34 s，偶发 4.0 s | 节点绕路、抖动大 |
+| 首字节 TTFB | 1.07 / 1.51 / 2.29 s | 同上 |
+| 上行（512 KB POST 到 `git-receive-pack`） | 187 / 314 / 440 KB/s | 够用 |
+| 下行（codeload tar.gz） | 80 / 106 / 116 KB/s | 最弱一环 |
+| `git push --dry-run` | 1.6 / 2.4 / 3.0 s | 每次推送的固定成本 |
+| `git ls-remote` / `git fetch` | 2.2–3.8 s / 1.1–4.9 s | 每次同步都要付 |
+
+对照实验（各 6 次中位数）：默认 schannel **2.02 s** ＜ OpenSSL 后端 2.50 s ＜ OpenSSL+HTTP/1.1 2.79 s；
+HTTP/1.1 + schannel 1.89 s 与默认持平。**别开 `http.version=HTTP/1.1`，也别换 OpenSSL 后端。**
+直连 `140.82.114.4:443` 能握手（0.49 s）但只有约 22 KB/s；`20.205.243.166`、`140.82.112.3` 超时；
+`ssh.github.com:443` 经当前代理 `schannel: failed to receive handshake`，SSH-over-443 走不通。
+
+### 9.2 一次推送的时间去哪了
+
+按 354 KB/s 上行算，**全量** 1,043 KB 只要 2.9 s；日常只传增量，加 2.4 s 协商，**3–5 s 就该结束**。
+实测中唯一一次 12.18 s 的推送，`GIT_TRACE_CURL` 里最大相邻间隔只有 392 ms，慢在 TLS 那 4 s 握手上，
+是节点瞬时抖动而不是 git 配置问题。单次超过 30 s 就不在 git 侧了，记录三样再看：`push-fast.ps1` 的耗时、
+`net-bench.ps1 -Proxy <另一节点>` 的对比、以及是命令行还是用编辑器推的。
+
+## 10. 用 VS Code 推的时候慢？先把 GUI 那一层排掉
+
+VS Code 用的是同一份 git。它自己的日志（`%APPDATA%\Code\logs\*\window*\exthost\vscode.git\Git.log`）写着：
+
+```
+使用来自 "E:\git\Git\cmd\git.exe" 的 git "2.56.1.windows.2"
+> git status -z -uall [86ms]
+> git for-each-ref ... [66ms]
+> git check-ignore -v -z --stdin [62ms]
+```
+
+GUI 侧的本地命令全是 **50–110 ms**，没有额外开销。日志里唯一的长记录是
+
+```
+> git -c user.useConfigOnly=true commit --quiet [548254ms]
+Aborting commit due to empty commit message.
+```
+
+548 秒来自「提交信息为空时输入框一直开着」，与网络无关；窗口刚打开时的
+`git rev-parse --git-dir [964ms]`、`git merge-base [1517ms]` 是冷启动磁盘/杀软扫描，也不是网络。
+
+这版 VS Code 的内置 Git 扩展默认值已经是 `git.autofetch=false`、`git.fetchOnPull=false`、
+`git.pruneOnFetch=false`，本来就没有多余往返。**点 Sync 和敲命令行走同一条路，慢只可能慢在链路上。**
+
+「Sync Changes」实际是三步，每步都吃一次 2–4 s 的跨境往返：
+
+| 步骤 | 实测 |
+|---|---|
+| `git fetch`（prune 与否一样） | 1.08 / 1.18 / **4.89** s |
+| `git pull --rebase --autostash` | ~1.2 s |
+| `git push` | 1.4–3.0 s（空包），带增量约 +1 s |
+
+仓库里已放好 `.vscode/settings.json`，只做三件事：关掉 autofetch 与不必要的 submodule 探测；
+把 `tools/android-build/{sdk,jdk17,dl,out}` 从文件监视和搜索里排除（这三个目录合计约 1 GB，
+以前每保存一次文件 VS Code 都在里面翻）；让 Git 日志带上推送命令的完整输出：
+
+```json
+"git.commandsToLog": ["push", "fetch", "pull", "ls-remote"]
+```
+
+以后在 GUI 里推一次，`Git.log` 里就能直接看到 `> git push ... [xxxxms]`，不用再猜。
+
+想在命令行复现「Sync 按钮」并逐段计时：
+
+```powershell
+.\scripts\push-fast.ps1 -Sync              # fetch + pull --rebase + push，逐段打印 ms
+.\scripts\push-fast.ps1 -Sync -SkipGc      # 跳过每次重打包（仓库小，本来只花 0.1 s）
+```
+
+> 提醒：这个仓库的 README 曾在编辑器里用旧缓冲区保存，把第 8、9 章覆盖掉过一次。
+> 在 VS Code 里改 README 前先 `Ctrl+Shift+P` → `File: Revert File`，确认缓冲区是最新的再保存。
