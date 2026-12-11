@@ -135,22 +135,37 @@ limit=30           返回条数上限
 
 ---
 
-## 5. 打包成安卓 App
+## 5. 安卓 App（全程本机，不经过服务器）
 
-三种方式，按投入从低到高：
+仓库根目录的 `nuaa-notice.apk` 是原生 Java 版 App（49 KB，minSdk 24 / targetSdk 34，v2+v3 签名）。
+**它不连接任何服务器**：装到手机上，App 自己用 HTTPS 请求 `aao.nuaa.edu.cn` 的四个栏目列表和正文，
+解析、分类、摘要、截止时间全部在手机本地算完，结果只写在 App 私有目录的 `notices-cache.json` 里。
 
-1. **添加到主屏（0 成本）**：见上文，效果与原生几乎无差别，且免签名分发。
-2. **装现成 APK（推荐）**：仓库根目录的 `nuaa-notice.apk` 已经打好并签名
-   （minSdk 24 / targetSdk 34 / v2 签名，20 KB）。装好后首次启动会弹框让你填电脑的内网地址
-   （`http://192.168.1.23:8787` 这种，模拟器填 `http://10.0.2.2:8787`），
-   地址存在 SharedPreferences 里，**不用重新打包**；连不上会自动再问一次，长按右上角刷新钮也能改。
-3. **自己改再打**：
-   - Android Studio：打开 `android/` 直接 Run / Build APK（纯 Java、无第三方依赖，见 `android/README.md`）；
-   - 命令行不装 Studio：`powershell -File tools/android-build/build-apk.ps1`
-     （脚本自己下载 SDK/JDK，跑 aapt2 → javac → d8 → zipalign → apksigner，产物 `out/nuaa-notice.apk`）；
-   - 默认地址在 `android/app/src/main/java/cn/edu/nuaa/notice/ServerConfig.java`。
-4. **完全离线版**：把 `public/` 与 `data/notices.json` 打进 APK 的 `assets/`，
-   用 `WebViewAssetLoader` 加载本地文件（抓取逻辑改在服务端定时跑，App 只负责展示）。
+功能：
+
+- **打开即抓** —— 冷启动时缓存为空或超过 30 分钟就自动刷新；右上角「刷新」手动更新
+- **分类筛选** —— 全部 + 8 个分类 chip（带条数），加一个「只看有截止」开关
+- **卡片摘要** —— 分类色标、标题、一句话摘要、截止倒计时（今天 / 明天 / 还有 N 天 / 已截止）、附件数、浏览量
+- **详情页** —— 一句话摘要、3 条要点、关键时间（D-day + 原文片段）、附件直链、标签、通知全文（可选中复制）、在浏览器打开原文
+- **离线可看** —— 断网时直接显示上次抓到的内容并给出提示；长按卡片复制原文链接
+- 抓取参数在 `MainActivity.refresh()`：`opt.pagesPerColumn`（每栏页数，默认 2）、`opt.detailLimit`（补正文条数，默认 40）
+
+装：
+
+```bash
+adb install -r nuaa-notice.apk        # 或把 APK 传到手机点击安装（允许“未知来源”）
+```
+
+自己改再打：
+
+- **Android Studio**：打开 `android/` 直接 Run / Build（纯 Java，无第三方依赖、无 AndroidX，见 `android/README.md`）
+- **不装 Studio**：`powershell -File tools/android-build/build-apk.ps1`
+  （脚本自带 SDK/JDK 下载，跑 aapt2 → javac → d8 → zipalign → apksigner，产物 `out/nuaa-notice.apk`）
+- **先在电脑上验证解析/分类**（不需要 Android）：`tools/android-build/selftest/SelfTest.java`
+  会真的抓一遍站点并打印分类、摘要、要点、截止时间，例如 `java -cp out/st SelfTest 1 6`
+
+> 桌面网页版（第 1~3 节的 Node 服务 + PWA）仍然保留，两者共用同一套分类/摘要规则：
+> 移动端在 `android/app/src/main/java/cn/edu/nuaa/notice/Analyzer.java`，网页端在 `lib/analyze.mjs`。
 
 ---
 
@@ -172,9 +187,9 @@ nuaa-notice/
 │   ├── manifest.webmanifest
 │   └── icon-*.png
 ├── tools/                  # 抓取 / 图标 / 排查脚本
-│   └── android-build/      # 命令行打 APK 的脚本（aapt2+javac+d8+apksigner）
-├── android/                # WebView 外壳工程（Java，无第三方依赖）
-├── nuaa-notice.apk         # 已签名的安卓安装包（20 KB）
+│   └── android-build/      # 命令行打 APK 的脚本（aapt2+javac+d8+apksigner）与 PC 自测
+├── android/                # 原生 Java 工程：本机直连站点 + 本地分类摘要（无 WebView、无第三方依赖）
+├── nuaa-notice.apk         # 已签名的安卓安装包（49 KB，全程本机运行）
 ├── data/notices.json       # 抓取结果（运行时生成）
 └── samples/                # 排查用 HTML 样本
 ```
@@ -194,9 +209,15 @@ nuaa-notice/
 **同一篇通知出现在两个栏目？**
 站点会跨栏转载。存储层按文章 id 去重，`columnIds` 保留全部归属，前端按归属过滤。
 
+**App 里刷新失败／一直转圈？**
+App 走的是手机自己的网络：连校园网或能访问 `aao.nuaa.edu.cn` 的网络即可，不需要电脑在旁边。
+先用手机浏览器打开 https://aao.nuaa.edu.cn/8230/list.htm 确认能不能通；能通但 App 失败，多半是
+运营商 DNS 劫持或代理证书问题，换个网络重试。断网时 App 会继续显示上次抓到的缓存。
+想改抓取深度：`MainActivity.refresh()` 里的 `opt.pagesPerColumn` / `opt.detailLimit`。
+
 **会漏掉新通知吗？**
-`crawlColumn` 只抓取第 1 页就能覆盖最新通知；`npm run crawl` 默认抓前 3 页并增量合并，
-服务启动时也会尝试刷新一次（`AUTO_CRAWL=0` 可关闭）。
+网页版 `crawlColumn` 只抓第 1 页就能覆盖最新通知；App 默认每栏抓 2 页并为最新 40 条补正文，
+点刷新即可增量覆盖。`npm run crawl` / `crawl:deep` 是网页版的增量与深抓脚本。
 
 ---
 
